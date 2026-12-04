@@ -322,11 +322,14 @@ func (c *Client) do(ctx context.Context, method, path, token string, input, outp
 		return err
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20+1))
 	if err != nil {
 		return err
 	}
-	if response.StatusCode == http.StatusPreconditionRequired {
+	if len(raw) > 4<<20 {
+		return errors.New("Canter API response exceeds 4MiB")
+	}
+	if response.StatusCode == http.StatusPreconditionRequired && method == http.MethodPost && path == "/v1/device/token" {
 		return ErrAuthorizationPending
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -337,7 +340,7 @@ func (c *Client) do(ctx context.Context, method, path, token string, input, outp
 		}
 		_ = json.Unmarshal(raw, &envelope)
 		message := strings.TrimSpace(envelope.Error.Message)
-		if message == "" {
+		if message == "" || (token != "" && strings.Contains(message, token)) {
 			message = http.StatusText(response.StatusCode)
 		}
 		return &APIError{Status: response.StatusCode, Message: message}
