@@ -110,15 +110,22 @@ type Identity struct {
 }
 
 type Bootstrap struct {
-	ProtocolVersion    string            `json:"protocolVersion"`
-	Installation       Installation      `json:"installation"`
-	Session            Session           `json:"session"`
-	Workspace          json.RawMessage   `json:"workspace"`
-	Systems            []json.RawMessage `json:"systems"`
-	PendingChanges     []json.RawMessage `json:"pendingChanges"`
-	InitialDeployments []json.RawMessage `json:"initialDeployments"`
-	Capabilities       json.RawMessage   `json:"capabilities"`
-	Incidents          []json.RawMessage `json:"incidents"`
+	ProtocolVersion           string            `json:"protocolVersion"`
+	Installation              Installation      `json:"installation"`
+	Session                   Session           `json:"session"`
+	Workspace                 json.RawMessage   `json:"workspace"`
+	Systems                   []json.RawMessage `json:"systems"`
+	Changes                   []json.RawMessage `json:"changes"`
+	ChangesHasMore            bool              `json:"changesHasMore"`
+	ChangesNextCursor         string            `json:"changesNextCursor,omitempty"`
+	PendingChanges            []json.RawMessage `json:"pendingChanges"`
+	PendingChangesHasMore     bool              `json:"pendingChangesHasMore"`
+	PendingChangesNextCursor  string            `json:"pendingChangesNextCursor,omitempty"`
+	InitialDeployments        []json.RawMessage `json:"initialDeployments"`
+	InitialDeploymentsHasMore bool              `json:"initialDeploymentsHasMore"`
+	InitialDeploymentsCursor  string            `json:"initialDeploymentsNextCursor,omitempty"`
+	Capabilities              json.RawMessage   `json:"capabilities"`
+	Incidents                 []json.RawMessage `json:"incidents"`
 }
 
 type ChangeRequest struct {
@@ -142,11 +149,12 @@ type ChangeRequestSpec struct {
 }
 
 type ReleaseRequest struct {
-	Artifact    string            `json:"artifact"`
-	Command     []string          `json:"command"`
-	Environment map[string]string `json:"environment,omitempty"`
-	HealthPath  string            `json:"healthPath"`
-	PublicPort  int               `json:"publicPort"`
+	Artifact       string            `json:"artifact,omitempty"`
+	ArtifactSHA256 string            `json:"artifactSha256,omitempty"`
+	Command        []string          `json:"command"`
+	Environment    map[string]string `json:"environment,omitempty"`
+	HealthPath     string            `json:"healthPath"`
+	PublicPort     int               `json:"publicPort"`
 }
 
 type ScaleRequest struct {
@@ -314,11 +322,14 @@ func (c *Client) do(ctx context.Context, method, path, token string, input, outp
 		return err
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20+1))
 	if err != nil {
 		return err
 	}
-	if response.StatusCode == http.StatusPreconditionRequired {
+	if len(raw) > 4<<20 {
+		return errors.New("Canter API response exceeds 4MiB")
+	}
+	if response.StatusCode == http.StatusPreconditionRequired && method == http.MethodPost && path == "/v1/device/token" {
 		return ErrAuthorizationPending
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -329,7 +340,7 @@ func (c *Client) do(ctx context.Context, method, path, token string, input, outp
 		}
 		_ = json.Unmarshal(raw, &envelope)
 		message := strings.TrimSpace(envelope.Error.Message)
-		if message == "" {
+		if message == "" || (token != "" && strings.Contains(message, token)) {
 			message = http.StatusText(response.StatusCode)
 		}
 		return &APIError{Status: response.StatusCode, Message: message}

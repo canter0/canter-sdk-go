@@ -12,3 +12,27 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
       - run: go vet ./...
+
+  typescript:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: typescript/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: Pack and verify a clean consumer install
+        run: |
+          ARTIFACTS=$(mktemp -d)
+          npm pack --pack-destination "$ARTIFACTS"
+          CONSUMER=$(mktemp -d)
+          cd "$CONSUMER"
+          npm init -y >/dev/null
+          npm install --ignore-scripts "$ARTIFACTS"/canter-sandboxes-*.tgz
+          node -e 'import("@canter/sandboxes").then((m) => { if (typeof m.SandboxClient !== "function") process.exit(1); })'
