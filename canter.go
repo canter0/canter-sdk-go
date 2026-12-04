@@ -110,15 +110,22 @@ type Identity struct {
 }
 
 type Bootstrap struct {
-	ProtocolVersion    string            `json:"protocolVersion"`
-	Installation       Installation      `json:"installation"`
-	Session            Session           `json:"session"`
-	Workspace          json.RawMessage   `json:"workspace"`
-	Systems            []json.RawMessage `json:"systems"`
-	PendingChanges     []json.RawMessage `json:"pendingChanges"`
-	InitialDeployments []json.RawMessage `json:"initialDeployments"`
-	Capabilities       json.RawMessage   `json:"capabilities"`
-	Incidents          []json.RawMessage `json:"incidents"`
+	ProtocolVersion           string            `json:"protocolVersion"`
+	Installation              Installation      `json:"installation"`
+	Session                   Session           `json:"session"`
+	Workspace                 json.RawMessage   `json:"workspace"`
+	Systems                   []json.RawMessage `json:"systems"`
+	Changes                   []json.RawMessage `json:"changes"`
+	ChangesHasMore            bool              `json:"changesHasMore"`
+	ChangesNextCursor         string            `json:"changesNextCursor,omitempty"`
+	PendingChanges            []json.RawMessage `json:"pendingChanges"`
+	PendingChangesHasMore     bool              `json:"pendingChangesHasMore"`
+	PendingChangesNextCursor  string            `json:"pendingChangesNextCursor,omitempty"`
+	InitialDeployments        []json.RawMessage `json:"initialDeployments"`
+	InitialDeploymentsHasMore bool              `json:"initialDeploymentsHasMore"`
+	InitialDeploymentsCursor  string            `json:"initialDeploymentsNextCursor,omitempty"`
+	Capabilities              json.RawMessage   `json:"capabilities"`
+	Incidents                 []json.RawMessage `json:"incidents"`
 }
 
 type ChangeRequest struct {
@@ -142,11 +149,12 @@ type ChangeRequestSpec struct {
 }
 
 type ReleaseRequest struct {
-	Artifact    string            `json:"artifact"`
-	Command     []string          `json:"command"`
-	Environment map[string]string `json:"environment,omitempty"`
-	HealthPath  string            `json:"healthPath"`
-	PublicPort  int               `json:"publicPort"`
+	Artifact       string            `json:"artifact,omitempty"`
+	ArtifactSHA256 string            `json:"artifactSha256,omitempty"`
+	Command        []string          `json:"command"`
+	Environment    map[string]string `json:"environment,omitempty"`
+	HealthPath     string            `json:"healthPath"`
+	PublicPort     int               `json:"publicPort"`
 }
 
 type ScaleRequest struct {
