@@ -84,6 +84,7 @@ export interface SandboxSetup {
 export interface SandboxCreateInput {
   name: string;
   size: string;
+  enableIfNeeded?: boolean;
   labels?: Record<string, string>;
   idleTimeoutSeconds?: number;
   idempotencyKey: string;
@@ -102,10 +103,15 @@ export interface SandboxExecInput {
   timeoutSeconds?: number;
 }
 
+export interface SandboxJobInput extends SandboxExecInput {
+  idempotencyKey?: string;
+}
+
 export interface SandboxJob {
   jobId: string;
   status: string;
-  updatedAt: string;
+  updatedAt?: string;
+  replayed?: boolean;
   exitCode?: number;
   error?: string;
   logTruncated?: boolean;
@@ -273,6 +279,7 @@ export interface SnapshotsOptions extends RequestOptions {
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const IDEMPOTENCY_KEY = /^[\x20-\x7e]{8,128}$/;
+const JOB_KEY = /^[\x21-\x7e]{8,128}$/;
 const FULL_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const MAX_JSON = 4 << 20;
@@ -280,8 +287,8 @@ const MAX_LOG_CHUNK = 262144;
 const MAX_FRAME = 1 << 20;
 const UPLOAD_CHUNK = 1 << 20;
 const WAIT_PHASES = new Set(["ready", "asleep", "deleted"]);
-const JOB_STATUSES = new Set(["starting", "running", "completed", "failed", "cancelled", "timed_out", "interrupted"]);
-const JOB_ACTIVE = new Set(["starting", "running"]);
+const JOB_STATUSES = new Set(["queued", "starting", "running", "completed", "failed", "cancelled", "timed_out", "interrupted", "unknown"]);
+const JOB_ACTIVE = new Set(["queued", "starting", "running"]);
 
 function checkId(label: string, id: unknown): string {
   // JS $ semantics allow a trailing newline — require an exact full match.
@@ -650,6 +657,9 @@ export class SandboxClient {
   }
 
   async create(input: SandboxCreateInput, options?: RequestOptions): Promise<Sandbox> {
+    if (input.enableIfNeeded && input.size !== "free-1x1") {
+      throw new TypeError("enableIfNeeded is only valid for free-1x1");
+    }
     if (typeof input.idempotencyKey !== "string" || IDEMPOTENCY_KEY.exec(input.idempotencyKey)?.[0] !== input.idempotencyKey) {
       throw new TypeError("sandbox create requires an idempotency key of 8-128 printable ASCII characters");
     }
@@ -739,7 +749,10 @@ export class SandboxClient {
     return job;
   }
 
-  async startJob(id: string, input: SandboxExecInput, options?: RequestOptions): Promise<SandboxJob> {
+  async startJob(id: string, input: SandboxJobInput, options?: RequestOptions): Promise<SandboxJob> {
+    if (input.idempotencyKey !== undefined && (typeof input.idempotencyKey !== "string" || JOB_KEY.exec(input.idempotencyKey)?.[0] !== input.idempotencyKey)) {
+      throw new TypeError("sandbox job idempotency key must be 8-128 visible ASCII characters");
+    }
     const result = await this.request<SandboxJob>("POST", this.sandboxPath(id, "/jobs"), input, options);
     if (typeof result.jobId !== "string" || !result.jobId || typeof result.status !== "string" || !JOB_STATUSES.has(result.status)) {
       throw new SandboxProtocolError("invalid sandbox job receipt");
@@ -911,6 +924,8 @@ export class SandboxClient {
                     if (emitted.data.length > 0) madeProgress = true;
                   } else {
                     yield emitted;
+                    // Before guest launch the server sends one status per bounded poll.
+                    if (emitted.status === "queued" || emitted.status === "starting") sawHeartbeat = true;
                     if (emitted.status !== lastStatus) { lastStatus = emitted.status; madeProgress = true; }
                     if (!JOB_ACTIVE.has(emitted.status)) { terminal = true; }
                   }

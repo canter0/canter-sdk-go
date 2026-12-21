@@ -564,3 +564,66 @@ test("me: GET /v1/me sends bearer without workspace segment and round-trips iden
   assert.deepEqual(result, identity);
   assert.equal(calls.length, 1);
 });
+
+test("startJob and stopJob use canonical job routes and validate receipts", async () => {
+  const { client, calls } = makeClient((url, init) => {
+    const path = new URL(url).pathname;
+    if (init.method === "POST" && path === "/v1/workspaces/wrk_1/sandboxes/sbx_1/jobs") {
+      const body = JSON.parse(init.body);
+      assert.equal(body.command, "printf hi");
+      assert.equal(body.idempotencyKey, "job-key-123");
+      return json({ jobId: "job_1", status: "queued" }, 202);
+    }
+    if (init.method === "POST" && path === "/v1/workspaces/wrk_1/sandboxes/sbx_1/jobs/job_1/stop") {
+      assert.equal(init.body, "{}");
+      return json({ jobId: "job_1", status: "cancelled" });
+    }
+    return json({ error: "unexpected" }, 500);
+  });
+  const started = await client.startJob("sbx_1", { command: "printf hi", idempotencyKey: "job-key-123" });
+  assert.equal(started.status, "queued");
+  const stopped = await client.stopJob("sbx_1", "job_1");
+  assert.equal(stopped.status, "cancelled");
+  assert.equal(calls.length, 2);
+});
+
+test("job operation keys reject whitespace before any request", async () => {
+  const { client, calls } = makeClient(() => json({}));
+  await assert.rejects(client.startJob("sbx_1", { command: "x", idempotencyKey: "bad key" }), TypeError);
+  await assert.rejects(client.startJob("sbx_1", { command: "x", idempotencyKey: "short" }), TypeError);
+  assert.equal(calls.length, 0);
+});
+
+test("job status receipt rejects wrong job or unknown status", async () => {
+  const { client: wrong } = makeClient(() => json({ jobId: "job_other", status: "running" }));
+  await assert.rejects(wrong.job("sbx_1", "job_1"), SandboxProtocolError);
+  const { client: unknown } = makeClient(() => json({ jobId: "job_1", status: "bogus" }));
+  await assert.rejects(unknown.job("sbx_1", "job_1"), SandboxProtocolError);
+});
+
+test("a queued admission is followed through output and an uncertain terminal state, never resubmitted", async () => {
+  const input = { command: "node -v", idempotencyKey: "job-demo-1", directory: "/workspace" };
+  const { client, calls } = makeClient((url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (init.method === "POST") {
+      assert.deepEqual(JSON.parse(init.body), input);
+      return json({ jobId: "job_demo", status: "queued", replayed: true }, 202);
+    }
+    if (pathname.endsWith("/events")) {
+      assert.equal(searchParams.get("offset"), "4");
+      return sse([
+        frame("status", { jobId: "job_demo", status: "queued" }),
+        frame("output", { jobId: "job_demo", stream: "combined", status: "running", dataBase64: "aGk=", offset: 4, nextOffset: 6 }),
+        frame("status", { jobId: "job_demo", status: "unknown" }),
+      ]);
+    }
+    return json({ jobId: "job_demo", status: "queued" });
+  });
+  const job = await client.startJob("sbx_1", input);
+  assert.equal(job.replayed, true);
+  assert.equal((await client.job("sbx_1", job.jobId)).status, "queued");
+  const feed = await Array.fromAsync(client.streamLogs("sbx_1", job.jobId, { offset: 4 }));
+  assert.deepEqual(feed.map(e => e.status), ["queued", "running", "unknown"]);
+  assert.equal(new TextDecoder().decode(feed[1].data), "hi");
+  assert.equal(calls.length, 3);
+});
