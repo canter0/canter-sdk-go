@@ -26,9 +26,21 @@ type Client struct {
 
 func New(baseURL string, httpClient *http.Client) (*Client, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	parsed, err := url.Parse(baseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+	if strings.ContainsAny(baseURL, "?#") {
 		return nil, fmt.Errorf("Canter URL must be an absolute http or https URL without credentials, query, or fragment")
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return nil, fmt.Errorf("Canter URL must be an absolute http or https URL without credentials, query, or fragment")
+	}
+	ambiguous := parsed.EscapedPath() != parsed.Path || strings.Contains(parsed.Path, "\\") || strings.Contains(parsed.Path, "//")
+	for _, segment := range strings.Split(parsed.Path, "/") {
+		if segment == "." || segment == ".." {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return nil, fmt.Errorf("Canter URL path must not contain encoding, dot segments, backslashes, or doubled separators")
 	}
 	if parsed.Scheme == "http" && !loopback(parsed.Hostname()) {
 		return nil, fmt.Errorf("Canter URL must use https outside loopback development")
